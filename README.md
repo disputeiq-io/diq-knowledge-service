@@ -1,12 +1,17 @@
 # diq-knowledge-service
 
-Rulebook, policy, and precedent ingestion plus hybrid RAG retrieval API
+Card network rulebook and tenant playbook ingestion microservice providing hybrid vector (`pgvector`) + lexical (`BM25` / FTS) retrieval fused via Reciprocal Rank Fusion (RRF) for **DisputeIQ**.
 
-- **Port**: 8084
-- **Backing Store**: PostgreSQL + pgvector (RLS)
+- **Default Port**: `8084`
+- **Endpoints**:
+  - `POST /api/v1/knowledge/sources`: Ingest, PII-scrub, chunk, and embed tenant playbook rules.
+  - `POST /api/v1/knowledge/search`: Hybrid dense + sparse Reciprocal Rank Fusion search across rulebooks and tenant playbooks.
+  - `GET /api/v1/knowledge/chunks`: List stored knowledge chunks for the active tenant/global rulebook.
+  - `GET /api/v1/system/info`: Service & Java 21 virtual-thread telemetry.
 
-## Verify
+## Build & Verify
 
 ```powershell
-.\gradlew.bat check
+Set-Location D:\Projects\disputeiq\diq-knowledge-service
+.\gradlew.bat check --no-daemon
 ```
