@@ -58,11 +58,17 @@ changes, tests with every behaviour change, and decisions explained briefly.
 4. **AI drafts, humans decide.** Agent code must never change case state or submit responses.
 5. **Contracts first.** Change `api/openapi.yaml` or `diq-event-schemas` *before* implementation,
    using expand → migrate → contract. Never make a breaking change in place.
-6. **One repo per change set.** Do not edit sibling repos in the same task. If a change needs
-   another repo, stop and describe the cross-repo sequence (contract release → producer → consumer).
-7. **Do not weaken a quality gate** (lint rules, coverage thresholds, ArchUnit rules, eval
+6. **One repo per change set.** Do not edit sibling repos in the same commit/PR. If a change needs
+   another repo (such as a schema change or Playwright E2E coverage in `diq-e2e`), execute the
+   explicit cross-repo sequence (contract release -> producer -> consumer -> `diq-e2e` PR).
+7. **Always clear full delivery gates.** Follow `.agents/skills/disputeiq-feature-delivery/SKILL.md`:
+   Superpowers plugin checks (`brainstorming`, `writing-plans`, `test-driven-development`,
+   `requesting-code-review`, `receiving-code-review`, `verification-before-completion`), Playwright
+   E2E (`diq-e2e`), PR with code review & solved comments, plus `README.md` & GitHub description
+   updates.
+8. **Do not weaken a quality gate** (lint rules, coverage thresholds, ArchUnit rules, eval
    thresholds, Kyverno/Istio policies) to make something pass. Fix the code or ask.
-8. **No secrets in Git.** Use External Secrets references. For local use, `.env.local` (gitignored).
+9. **No secrets in Git.** Use External Secrets references. For local use, `.env.local` (gitignored).
 
 ---
 
@@ -248,25 +254,33 @@ On Windows, use `.\gradlew.bat` if `./gradlew` is not available in the current s
 ## 13. How to work on a task
 
 1. **Orient:** read `AGENTS.md`, related ADRs in `docs/adr/` (and `diq-architecture` if referenced),
-   and the existing code near the change. Match existing patterns.
-2. **Clarify** anything that touches tenancy, money movement, contracts or security before coding.
-3. **Plan:** list the atomic commits you will make (§3). For anything non-trivial, note the design
-   decision and whether it deserves an ADR.
-4. **Implement** one commit at a time. Code and tests together. Run the fast check, then the full
-   verify.
-5. **Report:** what changed, how it was verified (commands + results), follow-ups in other repos,
-   and risks.
+   `disputeiq-feature-delivery/SKILL.md`, and the existing code near the change.
+2. **Clarify & Plan:** use `superpowers:brainstorming` and `superpowers:writing-plans` to confirm
+   tenancy, contracts, security, atomic commits (§3), and `diq-e2e` test coverage before editing.
+3. **Implement with TDD:** branch off `origin/main` (`feat/DIQ-<id>-<slug>` or `fix/...`), follow
+   `superpowers:test-driven-development` (RED -> GREEN -> REFACTOR), and run the repo verify command
+   (§12) before every commit.
+4. **Verify E2E:** rebuild/deploy updated artifacts when cluster is running, update & run Playwright
+   tests in `diq-e2e` (`npx playwright test`), and inspect UI changes via Playwright MCP.
+5. **Open PR, Review & Solve Comments:** push the feature branch, open a PR (`gh pr create`), run
+   `superpowers:requesting-code-review` (plus inspect GitHub review comments), fix and resolve every
+   PR comment (`superpowers:receiving-code-review`) with commit SHAs & verification before merging.
+6. **Docs & Metadata:** update `<repo>/README.md` (and `package.json` description / GitHub repo
+   description via `gh repo edit` when capabilities change) before merging.
 
 ## 14. Definition of done
 
+- [ ] Superpowers checks cleared (`brainstorming`, `writing-plans`, TDD, `verification-before-completion`)
 - [ ] Contract updated first (OpenAPI / Avro) if the interface changed
 - [ ] Tenant-scoped end to end; isolation test added for new data paths
 - [ ] Idempotent mutations; duplicate-delivery test added
 - [ ] Unit + integration tests pass; coverage gate met; no new lint warnings
+- [ ] Playwright E2E specs updated & passing in `diq-e2e` + Playwright MCP UI check (for runtime/UI/API changes; N/A for docs/standards-only repos)
 - [ ] Evals run and deltas reported (AI changes only)
 - [ ] Observability: spans and metrics for new I/O; no sensitive data in logs
 - [ ] Helm/AuthorizationPolicy/KafkaTopic follow-ups identified
-- [ ] Docs: README/runbook/ADR updated where behaviour or operations changed
+- [ ] Docs & metadata: `README.md`, `package.json` description (if Node), and GitHub repo description updated
+- [ ] PR opened from feature branch, reviewed (`requesting-code-review`), and every PR comment resolved before merge
 - [ ] Commits are atomic, Conventional, with `Assisted-by:` trailers
 
 ## 15. Never
