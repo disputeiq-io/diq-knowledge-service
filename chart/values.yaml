@@ -1,0 +1,27 @@
+replicaCount: 1
+image:
+  repository: ghcr.io/disputeiq-io/diq-knowledge-service
+  tag: "0.1.0"
+  pullPolicy: IfNotPresent
+service:
+  type: ClusterIP
+  port: 8084
+probes:
+  startupPath: /actuator/health/liveness
+  livenessPath: /actuator/health/liveness
+  readinessPath: /actuator/health/readiness
+securityContext:
+  readOnlyRootFilesystem: true
+pdb:
+  minAvailable: 1
+resources:
+  requests:
+    cpu: 100m
+    memory: 256Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi
+mesh:
+  allowedPrincipals:
+    - cluster.local/ns/diq-apps/sa/diq-gateway
+    - cluster.local/ns/diq-apps/sa/diq-agent-service

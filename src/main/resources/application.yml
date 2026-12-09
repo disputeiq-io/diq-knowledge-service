@@ -36,3 +36,9 @@ management:
 diq:
   service:
     environment: local
+  ai:
+    embedding-provider: ${DIQ_AI_EMBEDDING_PROVIDER:deterministic}
+    embedding-base-url: ${DIQ_AI_EMBEDDING_BASE_URL:http://localhost:11434}
+    embedding-model: ${DIQ_AI_EMBEDDING_MODEL:nomic-embed-text}
+    api-key: ${DIQ_AI_API_KEY:}
+    timeout-seconds: ${DIQ_AI_EMBEDDING_TIMEOUT_SECONDS:10}
