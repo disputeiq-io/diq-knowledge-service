@@ -302,6 +302,55 @@ class KnowledgeControllerIntegrationTest {
         }
     }
 
+    @Test
+    void preservesGoverningNetworkRulebookInTopKWhenTenantHasManyMatchingPlaybooks() {
+        TenantId tenant = TenantId.random();
+        String query = "no compelling evidence card absent fraud liability shift";
+
+        for (int i = 1; i <= 7; i++) {
+            IngestKnowledgeRequest playbook =
+                    new IngestKnowledgeRequest(
+                            "PLAYBOOK-10.4-CUSTOM-" + i,
+                            "Custom No Compelling Evidence Card Absent Fraud Liability Shift Playbook "
+                                    + i,
+                            "CARDNET_SYNTH",
+                            "10.4-CARD-ABSENT-FRAUD",
+                            SourceType.TENANT_PLAYBOOK,
+                            "Tenant Playbook > 10.4 > Variant " + i,
+                            "No compelling evidence card absent fraud liability shift workflow step "
+                                    + i
+                                    + " for 10.4-CARD-ABSENT-FRAUD disputes.");
+            ResponseEntity<KnowledgeChunkResponse> created =
+                    restTemplate.exchange(
+                            "/api/v1/knowledge/sources",
+                            HttpMethod.POST,
+                            withTenant(tenant, playbook),
+                            KnowledgeChunkResponse.class);
+            assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+        }
+
+        ResponseEntity<KnowledgeListResponse> searched =
+                restTemplate.exchange(
+                        "/api/v1/knowledge/search",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                new KnowledgeSearchRequest(query, "10.4-CARD-ABSENT-FRAUD", 5)),
+                        KnowledgeListResponse.class);
+
+        assertThat(searched.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(searched.getBody()).isNotNull();
+        List<KnowledgeChunkResponse> items = searched.getBody().items();
+        assertThat(items).hasSize(5);
+        assertThat(items).extracting(KnowledgeChunkResponse::ruleCode).doesNotHaveDuplicates();
+        assertThat(items)
+                .anySatisfy(
+                        item -> {
+                            assertThat(item.sourceType()).isEqualTo(SourceType.NETWORK_RULEBOOK);
+                            assertThat(item.ruleCode()).isEqualTo("RULE-CN-10.4-CE30");
+                        });
+    }
+
     private static <T> HttpEntity<T> withTenant(TenantId tenantId, T body) {
         HttpHeaders headers = new HttpHeaders();
         headers.set(CorrelationHeaders.TENANT_ID, tenantId.toString());

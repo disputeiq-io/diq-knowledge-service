@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HexFormat;
@@ -164,9 +165,9 @@ public class HybridKnowledgeSearchUseCase {
                             sparseFuture.get(),
                             KnowledgeChunk::ruleCode,
                             ReciprocalRankFusion.DEFAULT_K,
-                            effectiveTopK);
+                            candidates.size());
 
-            return fused.stream()
+            return selectTopWithGoverningRulebook(fused, effectiveTopK).stream()
                     .map(
                             ranked ->
                                     new ScoredKnowledgeChunk(
@@ -254,6 +255,30 @@ public class HybridKnowledgeSearchUseCase {
                 return "deterministic";
             }
         };
+    }
+
+    private static List<ReciprocalRankFusion.RankedItem<KnowledgeChunk>>
+            selectTopWithGoverningRulebook(
+                    List<ReciprocalRankFusion.RankedItem<KnowledgeChunk>> fused,
+                    int effectiveTopK) {
+        int limit = Math.min(effectiveTopK, fused.size());
+        if (limit <= 0) {
+            return List.of();
+        }
+        List<ReciprocalRankFusion.RankedItem<KnowledgeChunk>> topSlice =
+                new ArrayList<>(fused.subList(0, limit));
+        boolean hasRulebook =
+                topSlice.stream()
+                        .anyMatch(
+                                ranked ->
+                                        ranked.item().sourceType() == SourceType.NETWORK_RULEBOOK);
+        if (!hasRulebook) {
+            fused.subList(limit, fused.size()).stream()
+                    .filter(ranked -> ranked.item().sourceType() == SourceType.NETWORK_RULEBOOK)
+                    .findFirst()
+                    .ifPresent(rulebook -> topSlice.set(limit - 1, rulebook));
+        }
+        return topSlice;
     }
 
     private static List<KnowledgeChunk> rankByScore(
