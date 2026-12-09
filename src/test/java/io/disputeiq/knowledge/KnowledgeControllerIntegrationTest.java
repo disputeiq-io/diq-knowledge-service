@@ -59,7 +59,7 @@ class KnowledgeControllerIntegrationTest {
                         KnowledgeListResponse.class);
         assertThat(ceSearch.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(ceSearch.getBody()).isNotNull();
-        assertThat(ceSearch.getBody().items().get(0).ruleCode()).isEqualTo("RULE-VISA-10.4-CE30");
+        assertThat(ceSearch.getBody().items().get(0).ruleCode()).isEqualTo("RULE-CN-10.4-CE30");
         assertThat(ceSearch.getBody().items().get(0).rrfScore()).isGreaterThan(0.0d);
 
         // 3. Hybrid RRF search ranks 13.1 POD first for signed delivery query.
@@ -77,7 +77,7 @@ class KnowledgeControllerIntegrationTest {
         assertThat(podSearch.getStatusCode()).isEqualTo(HttpStatus.OK);
         assertThat(podSearch.getBody()).isNotNull();
         assertThat(podSearch.getBody().items()).hasSize(1);
-        assertThat(podSearch.getBody().items().get(0).ruleCode()).isEqualTo("RULE-VISA-13.1-POD");
+        assertThat(podSearch.getBody().items().get(0).ruleCode()).isEqualTo("RULE-CN-13.1-POD");
 
         // 4. Tenant Alpha ingests private playbook containing PAN + email -> masked before
         // DB/outbox.
@@ -165,7 +165,7 @@ class KnowledgeControllerIntegrationTest {
         assertThat(betaFiltered.getBody().items())
                 .extracting(KnowledgeChunkResponse::ruleCode)
                 .doesNotContain("PLAYBOOK-ALPHA-CUSTOM")
-                .contains("RULE-VISA-10.4-CE30");
+                .contains("RULE-CN-10.4-CE30");
     }
 
     @Test

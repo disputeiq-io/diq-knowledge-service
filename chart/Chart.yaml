@@ -1,0 +1,11 @@
+apiVersion: v2
+name: diq-knowledge-service
+description: DisputeIQ Knowledge & Hybrid RAG Service Helm chart.
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+
+dependencies:
+  - name: diq-helm-library
+    version: 0.1.0
+    repository: file://../../diq-helm-library
