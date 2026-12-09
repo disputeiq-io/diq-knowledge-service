@@ -2,6 +2,7 @@ package io.disputeiq.knowledge.infrastructure;
 
 import io.disputeiq.knowledge.domain.TextEmbeddingPort;
 import io.disputeiq.platform.ai.DeterministicEmbeddingGenerator;
+import io.disputeiq.platform.privacy.PiiRedactor;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
@@ -27,22 +28,32 @@ public class HttpTextEmbeddingAdapter implements TextEmbeddingPort {
 
     private final EmbeddingProviderProperties properties;
     private final DeterministicEmbeddingGenerator fallbackGenerator;
+    private final PiiRedactor piiRedactor;
     private final RestClient restClient;
     private final String normalizedProvider;
 
     public HttpTextEmbeddingAdapter(
             EmbeddingProviderProperties properties,
             DeterministicEmbeddingGenerator fallbackGenerator) {
-        this(properties, fallbackGenerator, RestClient.builder());
+        this(properties, fallbackGenerator, new PiiRedactor(), RestClient.builder());
     }
 
     public HttpTextEmbeddingAdapter(
             EmbeddingProviderProperties properties,
             DeterministicEmbeddingGenerator fallbackGenerator,
             RestClient.Builder restClientBuilder) {
+        this(properties, fallbackGenerator, new PiiRedactor(), restClientBuilder);
+    }
+
+    public HttpTextEmbeddingAdapter(
+            EmbeddingProviderProperties properties,
+            DeterministicEmbeddingGenerator fallbackGenerator,
+            PiiRedactor piiRedactor,
+            RestClient.Builder restClientBuilder) {
         this.properties = Objects.requireNonNull(properties, "properties must not be null");
         this.fallbackGenerator =
                 Objects.requireNonNull(fallbackGenerator, "fallbackGenerator must not be null");
+        this.piiRedactor = Objects.requireNonNull(piiRedactor, "piiRedactor must not be null");
         Objects.requireNonNull(restClientBuilder, "restClientBuilder must not be null");
         this.normalizedProvider = normalizeProvider(properties.embeddingProvider());
 
@@ -59,7 +70,7 @@ public class HttpTextEmbeddingAdapter implements TextEmbeddingPort {
 
     @Override
     public double[] embed(String text) {
-        String safeText = text == null ? "" : text;
+        String safeText = text == null ? "" : piiRedactor.redact(text).redactedText();
         if ("deterministic".equals(normalizedProvider) || safeText.isBlank()) {
             return fallbackGenerator.embed(safeText);
         }

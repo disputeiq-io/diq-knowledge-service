@@ -2,13 +2,24 @@ package io.disputeiq.knowledge;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.sun.net.httpserver.HttpServer;
 import io.disputeiq.knowledge.api.IngestKnowledgeRequest;
 import io.disputeiq.knowledge.api.KnowledgeChunkResponse;
 import io.disputeiq.knowledge.api.KnowledgeListResponse;
 import io.disputeiq.knowledge.api.KnowledgeSearchRequest;
 import io.disputeiq.knowledge.domain.SourceType;
+import io.disputeiq.platform.ai.DeterministicEmbeddingGenerator;
 import io.disputeiq.platform.tenancy.TenantId;
 import io.disputeiq.platform.web.CorrelationHeaders;
+import java.io.IOException;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
+import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -21,10 +32,59 @@ import org.springframework.http.ProblemDetail;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("test")
 class KnowledgeControllerIntegrationTest {
+
+    private static final List<String> CAPTURED_EMBEDDING_BODIES = new CopyOnWriteArrayList<>();
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
+    private static final DeterministicEmbeddingGenerator GENERATOR =
+            new DeterministicEmbeddingGenerator();
+    private static HttpServer embeddingServer;
+
+    @DynamicPropertySource
+    static void registerEmbeddingServerProperties(DynamicPropertyRegistry registry)
+            throws IOException {
+        if (embeddingServer == null) {
+            embeddingServer = HttpServer.create(new InetSocketAddress(0), 0);
+            embeddingServer.createContext(
+                    "/api/embeddings",
+                    exchange -> {
+                        String body =
+                                new String(
+                                        exchange.getRequestBody().readAllBytes(),
+                                        StandardCharsets.UTF_8);
+                        CAPTURED_EMBEDDING_BODIES.add(body);
+                        JsonNode node = OBJECT_MAPPER.readTree(body);
+                        String prompt = node.path("prompt").asText("");
+                        double[] vector = GENERATOR.embed(prompt);
+                        byte[] response =
+                                OBJECT_MAPPER.writeValueAsBytes(
+                                        java.util.Map.of("embedding", vector));
+                        exchange.getResponseHeaders().add("Content-Type", "application/json");
+                        exchange.sendResponseHeaders(200, response.length);
+                        try (OutputStream os = exchange.getResponseBody()) {
+                            os.write(response);
+                        }
+                    });
+            embeddingServer.start();
+        }
+        registry.add("diq.ai.embedding-provider", () -> "ollama");
+        registry.add(
+                "diq.ai.embedding-base-url",
+                () -> "http://localhost:" + embeddingServer.getAddress().getPort());
+    }
+
+    @AfterAll
+    static void stopEmbeddingServer() {
+        if (embeddingServer != null) {
+            embeddingServer.stop(0);
+            embeddingServer = null;
+        }
+    }
 
     @Autowired private TestRestTemplate restTemplate;
     @Autowired private JdbcClient jdbcClient;
@@ -195,6 +255,51 @@ class KnowledgeControllerIntegrationTest {
                                         " ", " ", " ", " ", SourceType.TENANT_PLAYBOOK, " ", " ")),
                         ProblemDetail.class);
         assertThat(invalidBody.getStatusCode()).isEqualTo(HttpStatus.BAD_REQUEST);
+    }
+
+    @Test
+    void scrubsPanAndEmailBeforeOutboundEmbeddingRequestsOnIngestAndSearch() {
+        CAPTURED_EMBEDDING_BODIES.clear();
+        TenantId tenant = TenantId.random();
+
+        IngestKnowledgeRequest ingestReq =
+                new IngestKnowledgeRequest(
+                        "PLAYBOOK-4111-1111-1111-1111",
+                        "Dispute playbook for buyer@example.com",
+                        "CARDNET_SYNTH",
+                        "4111-1111-1111-1111",
+                        SourceType.TENANT_PLAYBOOK,
+                        "Tenant Playbook > PII Check",
+                        "Cardholder 4111-1111-1111-1111 contacted buyer@example.com.");
+        ResponseEntity<KnowledgeChunkResponse> created =
+                restTemplate.exchange(
+                        "/api/v1/knowledge/sources",
+                        HttpMethod.POST,
+                        withTenant(tenant, ingestReq),
+                        KnowledgeChunkResponse.class);
+        assertThat(created.getStatusCode()).isEqualTo(HttpStatus.CREATED);
+
+        ResponseEntity<KnowledgeListResponse> searched =
+                restTemplate.exchange(
+                        "/api/v1/knowledge/search",
+                        HttpMethod.POST,
+                        withTenant(
+                                tenant,
+                                new KnowledgeSearchRequest(
+                                        "Find rules for 4111-1111-1111-1111 and buyer@example.com",
+                                        null,
+                                        3)),
+                        KnowledgeListResponse.class);
+        assertThat(searched.getStatusCode()).isEqualTo(HttpStatus.OK);
+
+        assertThat(CAPTURED_EMBEDDING_BODIES).hasSizeGreaterThanOrEqualTo(2);
+        for (String body : CAPTURED_EMBEDDING_BODIES) {
+            assertThat(body)
+                    .doesNotContain("4111-1111-1111-1111")
+                    .doesNotContain("buyer@example.com")
+                    .contains("****-****-****-1111")
+                    .contains("[REDACTED_EMAIL]");
+        }
     }
 
     private static <T> HttpEntity<T> withTenant(TenantId tenantId, T body) {

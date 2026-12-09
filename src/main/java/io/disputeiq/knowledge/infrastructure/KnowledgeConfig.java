@@ -29,9 +29,10 @@ public class KnowledgeConfig {
     public TextEmbeddingPort textEmbeddingPort(
             EmbeddingProviderProperties properties,
             DeterministicEmbeddingGenerator deterministicEmbeddingGenerator,
+            PiiRedactor piiRedactor,
             RestClient.Builder restClientBuilder) {
         return new HttpTextEmbeddingAdapter(
-                properties, deterministicEmbeddingGenerator, restClientBuilder);
+                properties, deterministicEmbeddingGenerator, piiRedactor, restClientBuilder);
     }
 
     @Bean

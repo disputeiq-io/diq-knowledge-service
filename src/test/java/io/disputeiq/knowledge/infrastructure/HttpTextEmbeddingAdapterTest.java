@@ -23,6 +23,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.AfterEach;
@@ -283,6 +284,143 @@ class HttpTextEmbeddingAdapterTest {
         assertThat(saved.get()).isEqualTo(chunk);
         assertThat(chunk.embedding()).hasSize(64);
         assertThat(TextEmbeddingPort.class).isInterface();
+    }
+
+    @Test
+    void scrubsPanAndEmailBeforeOutboundOllamaAndOpenAiRequests() throws IOException {
+        List<String> capturedBodies = new CopyOnWriteArrayList<>();
+        server = HttpServer.create(new InetSocketAddress(0), 0);
+        server.createContext(
+                "/api/embeddings",
+                exchange -> {
+                    capturedBodies.add(
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8));
+                    byte[] response =
+                            "{\"embedding\":[1.0,2.0,3.0]}".getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(response);
+                    }
+                });
+        server.createContext(
+                "/v1/embeddings",
+                exchange -> {
+                    capturedBodies.add(
+                            new String(
+                                    exchange.getRequestBody().readAllBytes(),
+                                    StandardCharsets.UTF_8));
+                    byte[] response =
+                            "{\"data\":[{\"embedding\":[1.0,2.0,3.0],\"index\":0,\"object\":\"embedding\"}]}"
+                                    .getBytes(StandardCharsets.UTF_8);
+                    exchange.getResponseHeaders().add("Content-Type", "application/json");
+                    exchange.sendResponseHeaders(200, response.length);
+                    try (OutputStream os = exchange.getResponseBody()) {
+                        os.write(response);
+                    }
+                });
+        server.start();
+
+        String baseUrl = "http://localhost:" + server.getAddress().getPort();
+        String rawText = "Investigate card 4111-1111-1111-1111 for buyer@example.com";
+
+        HttpTextEmbeddingAdapter ollamaAdapter =
+                new HttpTextEmbeddingAdapter(
+                        new EmbeddingProviderProperties(
+                                "ollama", baseUrl, "nomic-embed-text", "", 5),
+                        new DeterministicEmbeddingGenerator());
+        ollamaAdapter.embed(rawText);
+
+        HttpTextEmbeddingAdapter openAiAdapter =
+                new HttpTextEmbeddingAdapter(
+                        new EmbeddingProviderProperties(
+                                "openai", baseUrl, "text-embedding-3-small", "secret-key", 5),
+                        new DeterministicEmbeddingGenerator());
+        openAiAdapter.embed(rawText);
+
+        assertThat(capturedBodies).hasSize(2);
+        for (String body : capturedBodies) {
+            assertThat(body)
+                    .doesNotContain("4111-1111-1111-1111")
+                    .doesNotContain("buyer@example.com")
+                    .contains("****-****-****-1111")
+                    .contains("[REDACTED_EMAIL]");
+        }
+    }
+
+    @Test
+    void useCaseScrubsPanAndEmailBeforeCallingEmbeddingPortOnIngestAndSearch() {
+        List<String> embeddedInputs = new CopyOnWriteArrayList<>();
+        DeterministicEmbeddingGenerator generator = new DeterministicEmbeddingGenerator();
+        TextEmbeddingPort capturingPort =
+                new TextEmbeddingPort() {
+                    @Override
+                    public double[] embed(String text) {
+                        embeddedInputs.add(text);
+                        return generator.embed(text);
+                    }
+
+                    @Override
+                    public String providerName() {
+                        return "capturing";
+                    }
+                };
+        List<KnowledgeChunk> storedChunks = new CopyOnWriteArrayList<>();
+        KnowledgeChunkRepository stubRepo =
+                new KnowledgeChunkRepository() {
+                    @Override
+                    public KnowledgeChunk saveOrUpdate(KnowledgeChunk chunk) {
+                        storedChunks.add(chunk);
+                        return chunk;
+                    }
+
+                    @Override
+                    public Optional<KnowledgeChunk> findByTenantAndRuleCode(
+                            TenantId tenantId, String ruleCode) {
+                        return Optional.empty();
+                    }
+
+                    @Override
+                    public List<KnowledgeChunk> findAccessibleByTenant(
+                            TenantId tenantId, String reasonCode) {
+                        return storedChunks;
+                    }
+                };
+        HybridKnowledgeSearchUseCase useCase =
+                new HybridKnowledgeSearchUseCase(
+                        stubRepo,
+                        new PiiRedactor(),
+                        capturingPort,
+                        Clock.fixed(Instant.parse("2026-01-01T00:00:00Z"), ZoneOffset.UTC));
+
+        TenantId tenant = TenantId.random();
+        TenantContext.runWith(
+                tenant,
+                () -> {
+                    useCase.ingest(
+                            new IngestKnowledgeCommand(
+                                    "RULE-4111-1111-1111-1111",
+                                    "Case for buyer@example.com",
+                                    "CARDNET_SYNTH",
+                                    "4111-1111-1111-1111",
+                                    SourceType.TENANT_PLAYBOOK,
+                                    "Root > Test",
+                                    "Card 4111-1111-1111-1111 email buyer@example.com",
+                                    false));
+                    useCase.hybridSearch(
+                            "Search card 4111-1111-1111-1111 email buyer@example.com", null, 5);
+                });
+
+        assertThat(embeddedInputs).hasSize(2);
+        for (String input : embeddedInputs) {
+            assertThat(input)
+                    .doesNotContain("4111-1111-1111-1111")
+                    .doesNotContain("buyer@example.com")
+                    .contains("****-****-****-1111")
+                    .contains("[REDACTED_EMAIL]");
+        }
     }
 
     private static double l2Norm(double[] vector) {

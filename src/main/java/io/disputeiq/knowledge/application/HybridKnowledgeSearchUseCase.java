@@ -80,15 +80,18 @@ public class HybridKnowledgeSearchUseCase {
         }
 
         UUID chunkId = existing.map(KnowledgeChunk::id).orElseGet(UUID::randomUUID);
-        double[] embedding =
-                embeddingPort.embed(
-                        normalizedCode
-                                + " "
-                                + command.title()
-                                + " "
-                                + command.reasonCode()
-                                + " "
-                                + redactedContent);
+        String embeddingInput =
+                piiRedactor
+                        .redact(
+                                normalizedCode
+                                        + " "
+                                        + command.title()
+                                        + " "
+                                        + command.reasonCode()
+                                        + " "
+                                        + redactedContent)
+                        .redactedText();
+        double[] embedding = embeddingPort.embed(embeddingInput);
         KnowledgeChunk chunk =
                 new KnowledgeChunk(
                         chunkId,
@@ -115,7 +118,9 @@ public class HybridKnowledgeSearchUseCase {
         TenantId tenantId = TenantContext.require();
         int effectiveTopK = topK <= 0 ? 5 : Math.min(topK, 25);
         String effectiveQuery =
-                (query == null || query.isBlank()) ? "compelling evidence rulebook" : query.strip();
+                (query == null || query.isBlank())
+                        ? "compelling evidence rulebook"
+                        : piiRedactor.redact(query).redactedText().strip();
         List<KnowledgeChunk> candidates =
                 repository.findAccessibleByTenant(tenantId, normalizeFilter(reasonCode));
         if (candidates.isEmpty()) {
